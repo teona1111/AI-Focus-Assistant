@@ -28,16 +28,13 @@ export function createScene() {
 
     controls.target.set(0, 1, 0);
 
-    // Camera movement
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
 
-    // Camera sensitivity
     controls.rotateSpeed = 0.4;
     controls.zoomSpeed = 0.5;
     controls.panSpeed = 0.4;
 
-    // Limit camera movement
     controls.minDistance = 3;
     controls.maxDistance = 15;
     controls.minPolarAngle = 0;
