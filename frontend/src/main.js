@@ -1,13 +1,14 @@
 import './style.css';
 import * as THREE from 'three';
 import { createScene } from './scene.js';
-import { createRoom, loadHead } from './models.js';
+import { createRoom, loadHead, loadSTM32 } from './models.js';
 
 const { scene, camera, renderer, controls } = createScene();
 
 let room;
 let head;
 let webcam;
+let stm32Model;
 let currentView = 'room';
 let isTransitioning = false;
 let blinkMeshes = [];
@@ -54,8 +55,6 @@ document.body.appendChild(cameraWindow);
 
 const liveVideo = cameraWindow.querySelector('#liveCamera');
 
-
-// Pomožna funkcija: vrstica z napisom, progress barom in odstotkom
 function metricRow(label, value, color) {
     const pct = THREE.MathUtils.clamp(value * 100, 0, 100);
     return `
@@ -107,34 +106,81 @@ sensorPanel.className = 'glass-panel panel-sensor';
 sensorPanel.style.display = 'none';
 
 sensorPanel.innerHTML = `
-    <div class="panel-title">STM32 Sensor Monitor</div>
-
-    <div class="section-label">Accelerometer</div>
-    <div class="sensor-grid">
-        <div class="sensor-value"><span>X</span><strong id="accX">--</strong><small>m/s²</small></div>
-        <div class="sensor-value"><span>Y</span><strong id="accY">--</strong><small>m/s²</small></div>
-        <div class="sensor-value"><span>Z</span><strong id="accZ">--</strong><small>m/s²</small></div>
-    </div>
-
-    <div class="section-label" style="margin-top:18px;">Gyroscope</div>
-    <div class="sensor-grid">
-        <div class="sensor-value"><span>X</span><strong id="gyroX">--</strong><small>°/s</small></div>
-        <div class="sensor-value"><span>Y</span><strong id="gyroY">--</strong><small>°/s</small></div>
-        <div class="sensor-value"><span>Z</span><strong id="gyroZ">--</strong><small>°/s</small></div>
-    </div>
-
-    <div class="divider"></div>
-
-    <div class="section-label">Random Forest prediction</div>
+    <div class="section-label">Random Forest Prediction</div>
     <div id="sensorPrediction" class="metrics"></div>
-
-    <div class="divider"></div>
-
-    <div class="sensor-status">Waiting for sensor data</div>
 `;
 
 document.body.appendChild(sensorPanel);
+const chartsPanel = document.createElement('div');
+chartsPanel.className = 'glass-panel charts-panel';
+chartsPanel.style.display = 'none';
 
+chartsPanel.innerHTML = `
+    <div class="panel-title">Live Sensor Graphs</div>
+
+    <div class="charts-grid">
+        <div class="chart-card">
+            <h3>Accelerometer (X, Y, Z)</h3>
+            <canvas id="accChart"></canvas>
+        </div>
+
+        <div class="chart-card">
+            <h3>Gyroscope (X, Y, Z)</h3>
+            <canvas id="gyroChart"></canvas>
+        </div>
+    </div>
+`;
+
+document.body.appendChild(chartsPanel);
+
+function drawSensorChart(canvasId, values) {
+    const canvas = document.getElementById(canvasId);
+
+    if (!canvas || !values || values.length === 0) return;
+
+    const ctx = canvas.getContext('2d');
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+
+    canvas.width = width;
+    canvas.height = height;
+
+    ctx.clearRect(0, 0, width, height);
+    const colors = ['#42d9ff', '#34d399', '#fbbf24'];
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+    ctx.lineWidth = 1;
+
+    for (let i = 1; i < 4; i++) {
+        const y = (height / 4) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+    }
+
+    for (let axis = 0; axis < 3; axis++) {
+        const points = values.map(sample => sample[axis]);
+
+        const min = Math.min(...points);
+        const max = Math.max(...points);
+        const range = max - min || 1;
+
+        ctx.strokeStyle = colors[axis];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+
+        points.forEach((value, index) => {
+            const x = (index / Math.max(points.length - 1, 1)) * width;
+            const y = height - ((value - min) / range) * (height - 10) - 5;
+
+            if (index === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        });
+
+        ctx.stroke();
+    }
+}
 
 async function updateAIData() {
     try {
@@ -145,6 +191,11 @@ async function updateAIData() {
         }
 
         const data = await response.json();
+        const acc = data.sensor_data?.accelerometer || [];
+        const gyro = data.sensor_data?.gyroscope || [];
+
+        drawSensorChart('accChart', acc);
+        drawSensorChart('gyroChart', gyro);
         const eyeOpen = data.eye.open;
         const eyeClosed = data.eye.closed;
 
@@ -198,7 +249,6 @@ Object.assign(overlay.style, {
 document.body.appendChild(overlay);
 
 
-// ===== Light / Dark mode =====
 const THEMES = {
     dark:  { scene: 0x252b3b, overlay: '#101522', body: '#252b3b', label: 'Light mode', icon: '☀️' },
     light: { scene: 0xe6ebf5, overlay: '#e6ebf5', body: '#e6ebf5', label: 'Dark mode',  icon: '🌙' }
@@ -217,8 +267,8 @@ function applyTheme(name) {
 
     scene.background = new THREE.Color(t.scene);
 
-    themeButton.innerHTML =
-        `<span class="theme-icon">${t.icon}</span><span>${t.label}</span>`;
+    themeButton.innerHTML = `<span class="theme-icon">${t.icon}</span>`;
+    themeButton.title = t.label;
 
     try { localStorage.setItem('theme', name); } catch (e) {}
 }
@@ -257,7 +307,54 @@ async function fadeTransition(callback) {
 async function initialize() {
     try {
         room = await createRoom(scene);
+        const wallNames = ['Cube002_3'];
+
+        wallNames.forEach((name, index) => {
+            const wall = room.getObjectByName(name);
+
+            if (wall && wall.isMesh) {
+                wall.material = wall.material.clone();
+
+                wall.material.color.set('#d8c3a5');
+
+                wall.material.needsUpdate = true;
+            }
+        });
+
+        const brownObjects = ['Plane001', 'Plane_1'];
+
+        brownObjects.forEach((name) => {
+            const object = room.getObjectByName(name);
+
+            if (object && object.isMesh) {
+                object.material = object.material.clone();
+                object.material.color.set('#684c42');
+                object.material.needsUpdate = true;
+            }
+        });
+
+        const floor = room.getObjectByName('Cube002_2');
+
+        if (floor && floor.isMesh) {
+            floor.material = floor.material.clone();
+            floor.material.color.set('#d9d0c8');
+            floor.material.needsUpdate = true;
+        }
+
+        const headphoneParts = ['Cylinder001', 'Cylinder'];
+
+        headphoneParts.forEach((name) => {
+            const part = room.getObjectByName(name);
+
+            if (part && part.isMesh) {
+                part.material = part.material.clone();
+                part.material.color.set('#41302a');
+                part.material.needsUpdate = true;
+            }
+        });
+
         head = await loadHead(scene);
+        stm32Model = await loadSTM32(scene);
 
 
 head.traverse((object) => {
@@ -300,6 +397,16 @@ room.traverse((object) => {
     if (stm32Names.includes(object.name.toLowerCase())) {
         stm32Parts.push(object);
         console.log('STM32 component found:', object.name);
+    }
+});
+room.traverse((object) => {
+    if (object.isMesh) {
+        console.log(
+            'IME OBJEKTA:',
+            object.name,
+            '| MATERIAL:',
+            object.material.name
+        );
     }
 });
     } catch (error) {
@@ -473,6 +580,22 @@ async function openSTM32View() {
 
     await fadeTransition(() => {
         currentView = 'stm32';
+        renderer.domElement.style.position = 'fixed';
+        renderer.domElement.style.left = '0';
+        renderer.domElement.style.top = '0';
+        renderer.domElement.style.width = '50vw';
+        renderer.domElement.style.height = '68vh';
+
+        renderer.setSize(
+            window.innerWidth * 0.5,
+            window.innerHeight * 0.68
+        );
+
+        camera.aspect =
+            (window.innerWidth * 0.5) /
+            (window.innerHeight * 0.68);
+
+        camera.updateProjectionMatrix();
 
         stm32Group = new THREE.Group();
 
@@ -504,10 +627,11 @@ async function openSTM32View() {
 
         room.visible = false;
         head.visible = false;
-
+        stm32Model.visible = true;
+        stm32Group.visible = false;
         scene.add(stm32Group);
 
-        const box = new THREE.Box3().setFromObject(stm32Group);
+        const box = new THREE.Box3().setFromObject(stm32Model);
         const center = box.getCenter(new THREE.Vector3());
         const size = box.getSize(new THREE.Vector3());
 
@@ -532,6 +656,7 @@ async function openSTM32View() {
         cameraButton.style.display = 'none';
         predictionPanel.style.display = 'none';
         sensorPanel.style.display = 'block';
+        chartsPanel.style.display = 'block';
 
         console.log('STM32 view opened!');
     });
@@ -628,6 +753,7 @@ async function openWebcamView() {
         predictionPanel.style.display = 'block';
         cameraButton.style.display = 'block';
         sensorPanel.style.display = 'none';
+        chartsPanel.style.display = 'none';
 
         console.log('Webcam view opened!');
     });
@@ -638,9 +764,19 @@ async function returnToRoom() {
 
     await fadeTransition(() => {
         currentView = 'room';
+        renderer.domElement.style.position = '';
+        renderer.domElement.style.left = '';
+        renderer.domElement.style.top = '';
+        renderer.domElement.style.width = '';
+        renderer.domElement.style.height = '';
 
+        renderer.setSize(window.innerWidth, window.innerHeight);
+
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
         head.visible = false;
         room.visible = true;
+        stm32Model.visible = false;
 
         camera.position.copy(originalCameraPosition);
         controls.target.copy(originalTarget);
@@ -653,7 +789,7 @@ async function returnToRoom() {
         backButton.style.display = 'none';
         predictionPanel.style.display = 'none';
         sensorPanel.style.display = 'none';
-
+        chartsPanel.style.display = 'none';
         cameraButton.style.display = 'none';
 
 cameraWindow.style.display = 'none';
@@ -684,6 +820,12 @@ renderer.domElement.addEventListener('click', (event) => {
     if (intersections.length === 0) return;
 
     const clickedObject = intersections[0].object;
+    console.log(
+    'KLIK NA OBJEKT:',
+    clickedObject.name,
+    '| MATERIAL:',
+    clickedObject.material?.name
+    );
 
     if (isSTM32Object(clickedObject)) {
         openSTM32View();
