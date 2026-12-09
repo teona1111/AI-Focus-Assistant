@@ -1,4 +1,3 @@
-
 import './style.css';
 import * as THREE from 'three';
 import { createScene } from './scene.js';
@@ -12,6 +11,7 @@ let webcam;
 let currentView = 'room';
 let isTransitioning = false;
 let blinkMeshes = [];
+let cameraStream = null;
 
 let stm32Parts = [];
 let stm32Group = null;
@@ -22,130 +22,73 @@ const originalTarget = controls.target.clone();
 
 
 const backButton = document.createElement('button');
-
 backButton.textContent = '← Back to Room';
-
-Object.assign(backButton.style, {
-    position: 'absolute',
-    top: '20px',
-    left: '20px',
-    padding: '12px 20px',
-    background: '#252b3b',
-    color: 'white',
-    border: '1px solid white',
-    borderRadius: '8px',
-    cursor: 'pointer',
-    fontSize: '16px',
-    display: 'none',
-    zIndex: '10'
-});
-
+backButton.className = 'ui-btn ui-btn--back';
+backButton.style.display = 'none';
 document.body.appendChild(backButton);
 
 
 const cameraButton = document.createElement('button');
-
 cameraButton.textContent = '📷 Open Camera';
-
-Object.assign(cameraButton.style, {
-    position: 'absolute',
-    top: '90px',
-    left: '20px',
-    padding: '12px 20px',
-    background: '#252b3b',
-    color: 'white',
-    border: '1px solid white',
-    borderRadius: '8px',
-    cursor: 'pointer',
-    fontSize: '16px',
-    display: 'none',
-    zIndex: '10'
-});
-
+cameraButton.className = 'ui-btn ui-btn--camera';
+cameraButton.style.display = 'none';
 document.body.appendChild(cameraButton);
 
 
 const cameraWindow = document.createElement('div');
-
-Object.assign(cameraWindow.style, {
-    position: 'absolute',
-    bottom: '25px',
-    right: '25px',
-    width: '320px',
-    background: '#192131',
-    border: '1px solid rgba(255,255,255,0.25)',
-    borderRadius: '12px',
-    padding: '12px',
-    display: 'none',
-    zIndex: '20',
-    boxSizing: 'border-box'
-});
+cameraWindow.className = 'glass-panel cam-window';
+cameraWindow.style.display = 'none';
 
 cameraWindow.innerHTML = `
-    <div style="
-        color: white;
-        font-size: 15px;
-        font-weight: bold;
-        margin-bottom: 10px;
-    ">
-        LIVE CAMERA
+    <div class="cam-header">
+        <div class="cam-title"><span class="live-dot"></span>LIVE CAMERA</div>
+        <span class="cam-badge">REC</span>
     </div>
-
-    <video id="liveCamera"
-        autoplay
-        playsinline
-        muted
-        style="
-            width: 100%;
-            border-radius: 8px;
-            display: block;
-            background: black;
-        ">
-    </video>
+    <div class="cam-frame">
+        <img id="liveCamera" src="" alt="Live camera feed">
+    </div>
+    <div class="cam-footer">Eye-state detection · Flask stream</div>
 `;
 
 document.body.appendChild(cameraWindow);
 
 const liveVideo = cameraWindow.querySelector('#liveCamera');
 
-let cameraStream = null;
+
+// Pomožna funkcija: vrstica z napisom, progress barom in odstotkom
+function metricRow(label, value, color) {
+    const pct = THREE.MathUtils.clamp(value * 100, 0, 100);
+    return `
+        <div class="metric">
+            <span>${label}</span>
+            <div class="metric-bar"><i style="--v:${pct}%; --c:${color};"></i></div>
+            <b>${pct.toFixed(1)}%</b>
+        </div>`;
+}
+
+const COLORS = {
+    ok: '#34d399',
+    warn: '#fbbf24',
+    bad: '#f87171'
+};
 
 
 const predictionPanel = document.createElement('div');
-
-Object.assign(predictionPanel.style, {
-    position: 'absolute',
-    top: '25px',
-    right: '25px',
-    width: '240px',
-    padding: '22px',
-    background: 'rgba(25, 32, 49, 0.95)',
-    color: 'white',
-    border: '1px solid rgba(255,255,255,0.2)',
-    borderRadius: '12px',
-    fontFamily: 'Arial, sans-serif',
-    display: 'none',
-    zIndex: '10'
-});
+predictionPanel.className = 'glass-panel panel-prediction';
+predictionPanel.style.display = 'none';
 
 predictionPanel.innerHTML = `
-    <h3 style="margin: 0 0 20px 0; font-size: 17px;">
-        CAMERA PREDICTION
-    </h3>
+    <div class="panel-title">Camera Prediction</div>
 
-    <div style="color: #aab3c5; font-size: 13px;">
-        EYE STATE
-    </div>
+    <div class="section-label">Eye state</div>
+    <div id="eyeStatus" class="big-state">WAITING...</div>
+    <div id="eyeDescription" class="metrics"></div>
 
-    <div id="eyeStatus"
-         style="font-size: 25px; font-weight: bold; margin-top: 10px;">
-        WAITING...
-    </div>
+    <div class="divider"></div>
 
-    <div id="eyeDescription"
-         style="color: #aab3c5; font-size: 12px; margin-top: 8px;">
-        Waiting for eye detection
-    </div>
+    <div class="section-label">Final AI state</div>
+    <div id="finalState" class="big-state">WAITING...</div>
+    <div id="finalScores" class="metrics"></div>
 `;
 
 document.body.appendChild(predictionPanel);
@@ -153,80 +96,91 @@ document.body.appendChild(predictionPanel);
 const eyeStatus = predictionPanel.querySelector('#eyeStatus');
 const eyeDescription = predictionPanel.querySelector('#eyeDescription');
 
+function setEyeState(isOpen) {
+    eyeStatus.textContent = isOpen ? 'OPENED' : 'CLOSED';
+    eyeStatus.dataset.state = isOpen ? 'ok' : 'bad';
+}
+
 
 const sensorPanel = document.createElement('div');
-
-Object.assign(sensorPanel.style, {
-    position: 'absolute',
-    top: '25px',
-    right: '25px',
-    width: '300px',
-    padding: '20px',
-    background: 'rgba(25, 32, 49, 0.96)',
-    color: 'white',
-    border: '1px solid rgba(255,255,255,0.2)',
-    borderRadius: '12px',
-    fontFamily: 'Arial, sans-serif',
-    display: 'none',
-    zIndex: '10',
-    boxSizing: 'border-box'
-});
+sensorPanel.className = 'glass-panel panel-sensor';
+sensorPanel.style.display = 'none';
 
 sensorPanel.innerHTML = `
-    <h3 style="margin:0 0 15px 0;">
-        STM32 SENSOR MONITOR
-    </h3>
+    <div class="panel-title">STM32 Sensor Monitor</div>
 
-    <div style="font-size:12px;color:#aab3c5;margin-bottom:12px;">
-        ACCELEROMETER
-    </div>
-
+    <div class="section-label">Accelerometer</div>
     <div class="sensor-grid">
-        <div class="sensor-value">
-            <span>X</span><strong id="accX">--</strong>
-            <small>m/s²</small>
-        </div>
-        <div class="sensor-value">
-            <span>Y</span><strong id="accY">--</strong>
-            <small>m/s²</small>
-        </div>
-        <div class="sensor-value">
-            <span>Z</span><strong id="accZ">--</strong>
-            <small>m/s²</small>
-        </div>
+        <div class="sensor-value"><span>X</span><strong id="accX">--</strong><small>m/s²</small></div>
+        <div class="sensor-value"><span>Y</span><strong id="accY">--</strong><small>m/s²</small></div>
+        <div class="sensor-value"><span>Z</span><strong id="accZ">--</strong><small>m/s²</small></div>
     </div>
 
-    <div style="font-size:12px;color:#aab3c5;margin:20px 0 12px;">
-        GYROSCOPE
-    </div>
-
+    <div class="section-label" style="margin-top:18px;">Gyroscope</div>
     <div class="sensor-grid">
-        <div class="sensor-value">
-            <span>X</span><strong id="gyroX">--</strong>
-            <small>°/s</small>
-        </div>
-        <div class="sensor-value">
-            <span>Y</span><strong id="gyroY">--</strong>
-            <small>°/s</small>
-        </div>
-        <div class="sensor-value">
-            <span>Z</span><strong id="gyroZ">--</strong>
-            <small>°/s</small>
-        </div>
+        <div class="sensor-value"><span>X</span><strong id="gyroX">--</strong><small>°/s</small></div>
+        <div class="sensor-value"><span>Y</span><strong id="gyroY">--</strong><small>°/s</small></div>
+        <div class="sensor-value"><span>Z</span><strong id="gyroZ">--</strong><small>°/s</small></div>
     </div>
 
-    <div style="
-        margin-top:20px;
-        padding-top:12px;
-        border-top:1px solid #394256;
-        font-size:12px;
-        color:#f0b44d;
-    ">
-        ● Waiting for sensor data
-    </div>
+    <div class="divider"></div>
+
+    <div class="section-label">Random Forest prediction</div>
+    <div id="sensorPrediction" class="metrics"></div>
+
+    <div class="divider"></div>
+
+    <div class="sensor-status">Waiting for sensor data</div>
 `;
 
 document.body.appendChild(sensorPanel);
+
+
+async function updateAIData() {
+    try {
+        const response = await fetch('/api/status');
+
+        if (!response.ok) {
+            throw new Error(`HTTP error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        const eyeOpen = data.eye.open;
+        const eyeClosed = data.eye.closed;
+
+        const blinkValue = THREE.MathUtils.clamp(eyeClosed, 0, 1);
+        for (const item of blinkMeshes) {
+            item.mesh.morphTargetInfluences[item.index] = blinkValue;
+        }
+        setEyeState(eyeOpen >= eyeClosed);
+
+        eyeDescription.innerHTML =
+            metricRow('Open', eyeOpen, COLORS.ok) +
+            metricRow('Closed', eyeClosed, COLORS.bad);
+
+        const state = data.final.state;
+        const finalState = document.getElementById('finalState');
+        finalState.textContent = state.toUpperCase();
+        finalState.dataset.state = state;
+
+        document.getElementById('finalScores').innerHTML =
+            metricRow('Focus', data.final.focus_score, COLORS.ok) +
+            metricRow('Sleepy', data.final.sleepy_score, COLORS.warn) +
+            metricRow('Distracted', data.final.distracted_score, COLORS.bad);
+
+        document.getElementById('sensorPrediction').innerHTML =
+            metricRow('Focus', data.sensor.focus, COLORS.ok) +
+            metricRow('Sleepy', data.sensor.sleepy, COLORS.warn) +
+            metricRow('Distracted', data.sensor.distracted, COLORS.bad);
+
+    } catch (error) {
+        console.error('Could not fetch AI data:', error);
+    }
+}
+
+updateAIData();
+setInterval(updateAIData, 100);
+
 
 
 const overlay = document.createElement('div');
@@ -242,6 +196,41 @@ Object.assign(overlay.style, {
 });
 
 document.body.appendChild(overlay);
+
+
+// ===== Light / Dark mode =====
+const THEMES = {
+    dark:  { scene: 0x252b3b, overlay: '#101522', body: '#252b3b', label: 'Light mode', icon: '☀️' },
+    light: { scene: 0xe6ebf5, overlay: '#e6ebf5', body: '#e6ebf5', label: 'Dark mode',  icon: '🌙' }
+};
+
+const themeButton = document.createElement('button');
+themeButton.className = 'theme-toggle';
+document.body.appendChild(themeButton);
+
+function applyTheme(name) {
+    const t = THEMES[name];
+
+    document.documentElement.dataset.theme = name;
+    document.body.style.background = t.body;
+    overlay.style.background = t.overlay;
+
+    scene.background = new THREE.Color(t.scene);
+
+    themeButton.innerHTML =
+        `<span class="theme-icon">${t.icon}</span><span>${t.label}</span>`;
+
+    try { localStorage.setItem('theme', name); } catch (e) {}
+}
+
+let savedTheme = 'dark';
+try { savedTheme = localStorage.getItem('theme') || 'dark'; } catch (e) {}
+
+applyTheme(savedTheme);
+
+themeButton.addEventListener('click', () => {
+    applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+});
 
 function wait(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -324,44 +313,24 @@ console.log('STM32 parts:', stm32Parts);
 initialize();
 
 
-async function toggleLiveCamera() {
 
-    if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-
-        cameraStream = null;
-        liveVideo.srcObject = null;
-
+function toggleLiveCamera() {
+    if (cameraWindow.style.display === 'block') {
         cameraWindow.style.display = 'none';
+        liveVideo.src = '';
         cameraButton.textContent = '📷 Open Camera';
 
-        console.log('Live camera closed!');
+        console.log('Live camera hidden!');
         return;
     }
 
-    try {
-        cameraStream = await navigator.mediaDevices.getUserMedia({
-            video: true,
-            audio: false
-        });
+    liveVideo.src = 'http://127.0.0.1:5000/video_feed';
+    cameraWindow.style.display = 'block';
+    cameraButton.textContent = '✕ Close Camera';
 
-        liveVideo.srcObject = cameraStream;
-
-        cameraWindow.style.display = 'block';
-        cameraButton.textContent = '✕ Close Camera';
-
-        console.log('Live camera started!');
-
-    } catch (error) {
-        cameraStream = null;
-
-        console.error('Could not access camera:', error);
-
-        alert(
-            'Could not access your camera. Please check your browser permissions.'
-        );
-    }
+    console.log('Flask camera stream started!');
 }
+
 
 cameraButton.addEventListener('click', toggleLiveCamera);
 
@@ -640,7 +609,7 @@ async function openWebcamView() {
 
         const distance =
             maxDimension /
-            (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.5;
+            (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05;
 
         camera.position.set(
             center.x,
@@ -687,15 +656,9 @@ async function returnToRoom() {
 
         cameraButton.style.display = 'none';
 
-if (cameraStream) {
-    cameraStream.getTracks().forEach(track => track.stop());
-
-    cameraStream = null;
-    liveVideo.srcObject = null;
-
-    cameraWindow.style.display = 'none';
-    cameraButton.textContent = '📷 Open Camera';
-}
+cameraWindow.style.display = 'none';
+liveVideo.src = '';
+cameraButton.textContent = '📷 Open Camera';
 
 if (stm32Group) {
     scene.remove(stm32Group);
@@ -747,27 +710,11 @@ function updateEyeStatus() {
         blinkValue = Math.max(blinkValue, value);
     }
 
-    const eyesClosed = blinkValue > 0.5;
-
-    if (eyesClosed) {
-        eyeStatus.textContent = 'CLOSED';
-        eyeStatus.style.color = '#ff4545';
-
-        eyeDescription.textContent = 'Eyes are currently closed';
-    } else {
-        eyeStatus.textContent = 'OPENED';
-        eyeStatus.style.color = '#35d879';
-
-        eyeDescription.textContent = 'Eyes are currently open';
-    }
+    setEyeState(blinkValue <= 0.5);
 }
 
 function animate() {
     requestAnimationFrame(animate);
-
-    if (currentView === 'webcam') {
-        updateEyeStatus();
-    }
 
     controls.update();
     renderer.render(scene, camera);
