@@ -29,222 +29,130 @@ CLASSES = [
 class SensorPredictor:
 
     def __init__(self):
+        self.model = joblib.load(MODEL_PATH)
 
-        self.model = joblib.load(
-            MODEL_PATH
-        )
+    def crop_or_pad(self, signal, fs, seconds=10):
 
-    def crop_or_pad(
-        self,
-        signal,
-        fs,
-        seconds=10
-    ):
-
-        target = int(
-            fs * seconds
-        )
+        target = int(fs * seconds)
 
         if len(signal) > target:
-
             return signal[:target]
 
         if len(signal) < target:
-
             missing = target - len(signal)
 
             padding = np.zeros(
-                (
-                    missing,
-                    signal.shape[1]
-                )
+                (missing, signal.shape[1])
             )
 
-            signal = np.vstack(
-                [
-                    signal,
-                    padding
-                ]
-            )
+            signal = np.vstack([
+                signal,
+                padding
+            ])
 
         return signal
 
-    def prepare_image(
-        self,
-        rgb
-    ):
+    def prepare_image(self, rgb):
 
-        image = Image.fromarray(
-            rgb
-        )
-
-        image = image.convert(
-            "RGBA"
-        )
-
+        image = Image.fromarray(rgb)
+        image = image.convert("RGBA")
         image = image.resize(
             (64, 64),
             Image.Resampling.BILINEAR
         )
 
-        image = np.array(
-            image
-        )
+        image = np.array(image)
 
         return image.flatten()
 
-    def record_packets(
-        self,
-        seconds=10
-    ):
+    def record_packets(self, seconds=10):
+
+        raw_data = bytearray()
 
         ser = serial.Serial(
             PORT,
             BAUD,
-            timeout=1
+            timeout=0.1
         )
 
-        buffer = b""
+        try:
+            ser.reset_input_buffer()
+
+            ser.write(b"STREAM\n")
+            ser.flush()
+
+            start = time.time()
+
+            while time.time() - start < seconds:
+
+                data = ser.read(2048)
+
+                if data:
+                    raw_data.extend(data)
+
+
+        finally:
+            if ser.is_open:
+                ser.write(b"OFF\n")
+                ser.flush()
+                time.sleep(0.1)
+                ser.close()
+
+
+        raw_packets = extract_packets(bytes(raw_data))
 
         packets = []
 
-        start = time.time()
+        for rp in raw_packets:
 
-        while time.time() - start < seconds:
+            parsed = parse_packet(rp)
 
-            data = ser.read(
-                2048
-            )
+            if parsed is not None:
+                packets.extend(parsed)
 
-            if not data:
-                continue
-
-            buffer += data
-
-            raw_packets = extract_packets(
-                buffer
-            )
-
-            if raw_packets:
-
-                last_packet = raw_packets[-1]
-
-                last_index = buffer.rfind(
-                    last_packet
-                )
-
-                buffer = buffer[
-                    last_index + len(last_packet):
-                ]
-
-            for rp in raw_packets:
-
-                parsed = parse_packet(
-                    rp
-                )
-
-                if parsed:
-
-                    packets.extend(
-                        parsed
-                    )
-
-        ser.close()
 
         return packets
 
-    def predict(
-        self
-    ):
+    def predict(self):
 
         packets = self.record_packets()
 
         gyro_packets = [
-            p for p in packets
-            if p.id == 1
+            p for p in packets if p.id == 1
         ]
 
         acc_packets = [
-            p for p in packets
-            if p.id == 2
+            p for p in packets if p.id == 2
         ]
 
-        if len(gyro_packets) == 0:
-
+        if len(gyro_packets) == 0 or len(acc_packets) == 0:
+            print("No gyro or accelerometer data!")
             return None
 
-        if len(acc_packets) == 0:
+        Fg, gyro = sestavi_podatke(gyro_packets)
+        Fa, acc = sestavi_podatke(acc_packets)
 
-            return None
+        gyro = preprocess_signal(gyro, Fg)
+        acc = preprocess_signal(acc, Fa)
 
-        Fg, gyro = sestavi_podatke(
-            gyro_packets
-        )
+        gyro = self.crop_or_pad(gyro, Fg, 10)
+        acc = self.crop_or_pad(acc, Fa, 10)
 
-        Fa, acc = sestavi_podatke(
-            acc_packets
-        )
+        gyro_spec = signal_to_spectrogram(gyro, Fg)
+        acc_spec = signal_to_spectrogram(acc, Fa)
 
-        gyro = preprocess_signal(
-            gyro,
-            Fg
-        )
+        gyro_rgb = spectrogram_to_rgb_image(gyro_spec)
+        acc_rgb = spectrogram_to_rgb_image(acc_spec)
 
-        acc = preprocess_signal(
-            acc,
-            Fa
-        )
+        gyro_x = self.prepare_image(gyro_rgb)
+        acc_x = self.prepare_image(acc_rgb)
 
-        gyro = self.crop_or_pad(
-            gyro,
-            Fg,
-            10
-        )
+        features = np.concatenate([
+            gyro_x,
+            acc_x
+        ])
 
-        acc = self.crop_or_pad(
-            acc,
-            Fa,
-            10
-        )
-
-        gyro_spec = signal_to_spectrogram(
-            gyro,
-            Fg
-        )
-
-        acc_spec = signal_to_spectrogram(
-            acc,
-            Fa
-        )
-
-        gyro_rgb = spectrogram_to_rgb_image(
-            gyro_spec
-        )
-
-        acc_rgb = spectrogram_to_rgb_image(
-            acc_spec
-        )
-
-        gyro_x = self.prepare_image(
-            gyro_rgb
-        )
-
-        acc_x = self.prepare_image(
-            acc_rgb
-        )
-
-        features = np.concatenate(
-            [
-                gyro_x,
-                acc_x
-            ]
-        )
-
-        prob = self.model.predict_proba(
-            [
-                features
-            ]
-        )[0]
+        prob = self.model.predict_proba([features])[0]
 
         return {
             "focus": float(prob[0]),
