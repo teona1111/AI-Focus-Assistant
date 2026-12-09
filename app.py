@@ -28,6 +28,10 @@ latest_sensor = {
     "sleepy": 0.33,
     "distracted": 0.33
 }
+latest_sensor_data = {
+    "accelerometer": [],
+    "gyroscope": []
+}
 
 latest_eye = {
     "open": 1.0,
@@ -77,25 +81,26 @@ def eye_loop():
 
 
 def sensor_loop():
-
-    global latest_sensor
+    global latest_sensor, latest_sensor_data
 
     while True:
-
         try:
-
             result = sensor.predict()
 
             if result is not None:
+                latest_sensor = {
+                    "focus": result["focus"],
+                    "sleepy": result["sleepy"],
+                    "distracted": result["distracted"]
+                }
 
-                latest_sensor = result
+                latest_sensor_data = {
+                    "accelerometer": result["accelerometer"],
+                    "gyroscope": result["gyroscope"]
+                }
 
         except Exception as e:
-
-            print(
-                "Sensor error:",
-                e
-            )
+            print("Sensor error:", e)
 
 
 threading.Thread(
@@ -121,7 +126,7 @@ def index():
         "index.html"
     )
 
-
+@app.route("/api/status")
 @app.route("/status")
 def status():
 
@@ -171,18 +176,25 @@ def status():
 
                     last_notification = ""
 
-            return jsonify({
+        with sensor.live_data_lock:
+            live_sensor_data = {
+                "accelerometer": list(sensor.live_data["accelerometer"]),
+                "gyroscope": list(sensor.live_data["gyroscope"])
+            }
+        return jsonify({
 
-                "sensor":
-                latest_sensor,
+            "sensor":
+            latest_sensor,
 
-                "eye":
-                latest_eye,
+            "eye":
+            latest_eye,
 
-                "final":
-                fusion_result
+            "final":
+            fusion_result,
 
-            })
+            "sensor_data": live_sensor_data
+
+        })
 
     except Exception as e:
 

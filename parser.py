@@ -99,6 +99,36 @@ def extract_packets(data):
 
     return packets
 
+def extract_packets_incremental(buffer):
+    packets = []
+    pos = 0
+
+    while True:
+        sync_pos = buffer.find(b"\xFF\xFF", pos)
+
+        if sync_pos < 0:
+            # Ohranimo zadnji FF, če je začetek sinhronizacije.
+            remaining = buffer[-1:] if buffer.endswith(b"\xFF") else b""
+            return packets, remaining
+
+        result = _extract_one(buffer, sync_pos)
+
+        if result is None:
+            # Paket še ni v celoti prispel.
+            return packets, buffer[sync_pos:]
+
+        packet, next_pos = result
+
+        if packet == "invalid":
+            pos = max(next_pos, sync_pos + 2)
+            continue
+
+        parsed = parse_packet(packet)
+
+        if parsed is not None:
+            packets.extend(parsed)
+
+        pos = next_pos
 
 def parse_packet(raw_packet):
     if len(raw_packet) < 1:

@@ -2,10 +2,12 @@ import time
 import joblib
 import serial
 import numpy as np
+import threading
+from collections import deque
 
 from PIL import Image
 
-from parser import extract_packets, parse_packet
+from parser import extract_packets_incremental, parse_packet
 from analysis import sestavi_podatke
 from preprocessing import preprocess_signal
 
@@ -29,7 +31,21 @@ CLASSES = [
 class SensorPredictor:
 
     def __init__(self):
+        self.live_data = {
+            "accelerometer": [],
+            "gyroscope": []
+        }
+
+        self.live_data_lock = threading.Lock()
+        self.packet_buffer = bytearray()
+        self.last_ai_prediction = 0
+        self.packet_history = deque(maxlen=2000)
+        self.packet_history_lock = threading.Lock()
+
+        self.running = False
+        self.reader_thread = None
         self.model = joblib.load(MODEL_PATH)
+        self.start_reader()
 
     def crop_or_pad(self, signal, fs, seconds=10):
 
@@ -65,57 +81,107 @@ class SensorPredictor:
 
         return image.flatten()
 
-    def record_packets(self, seconds=10):
+    def start_reader(self):
+        if self.running:
+            return
 
-        raw_data = bytearray()
-
-        ser = serial.Serial(
-            PORT,
-            BAUD,
-            timeout=0.1
+        self.running = True
+        self.reader_thread = threading.Thread(
+            target=self._reader_loop,
+            daemon=True
         )
+        self.reader_thread.start()
+    def _reader_loop(self):
+        ser = None
 
         try:
+            ser = serial.Serial(PORT, BAUD, timeout=0.1)
+            time.sleep(2)
             ser.reset_input_buffer()
 
+            # STM32 začnemo pošiljati podatke samo enkrat
             ser.write(b"STREAM\n")
             ser.flush()
 
-            start = time.time()
+            while self.running:
+                raw_data = ser.read(2048)
 
-            while time.time() - start < seconds:
+                if not raw_data:
+                    continue
 
-                data = ser.read(2048)
+                self.packet_buffer.extend(raw_data)
 
-                if data:
-                    raw_data.extend(data)
+                packets, remaining = extract_packets_incremental(
+                    bytes(self.packet_buffer)
+                )
+                self.packet_buffer = bytearray(remaining)
 
+                for packet in packets:
+                    # Shrani paket za AI napoved
+                    with self.packet_history_lock:
+                        self.packet_history.append(packet)
 
+                    # Posodobi podatke za grafe
+                    if packet.id == 1:
+                        values = packet.data * 8.75e-3
+                        key = "gyroscope"
+
+                    elif packet.id == 2:
+                        values = packet.data * 6.125e-5
+                        key = "accelerometer"
+
+                    else:
+                        continue
+
+                    with self.live_data_lock:
+                        self.live_data[key].extend(values.tolist())
+                        self.live_data[key] = self.live_data[key][-100:]
+
+        except Exception as e:
+            print("Serial reader error:", e)
         finally:
-            if ser.is_open:
-                ser.write(b"OFF\n")
-                ser.flush()
-                time.sleep(0.1)
+            if ser is not None and ser.is_open:
+                try:
+                    ser.write(b"OFF\n")
+                    ser.flush()
+                    time.sleep(0.1)
+                except Exception as e:
+                    print("Error sending OFF:", e)
+
                 ser.close()
 
+            self.running = False
 
-        raw_packets = extract_packets(bytes(raw_data))
+    def stop_reader(self):
+        self.running = False
 
-        packets = []
+        if self.reader_thread is not None:
+            self.reader_thread.join(timeout=2)
+            self.reader_thread = None
 
-        for rp in raw_packets:
-
-            parsed = parse_packet(rp)
-
-            if parsed is not None:
-                packets.extend(parsed)
-
-
-        return packets
+    def get_recent_packets(self):
+        with self.packet_history_lock:
+            return list(self.packet_history)
 
     def predict(self):
+        now = time.time()
 
-        packets = self.record_packets()
+        if now - self.last_ai_prediction < 10:
+            return None
+
+        self.last_ai_prediction = now
+
+        packets = self.get_recent_packets()
+        if not packets:
+            return None
+
+        latest_timestamp = max(p.ts for p in packets)
+        cutoff = latest_timestamp - 10
+
+        packets = [
+            p for p in packets
+            if p.ts >= cutoff
+        ]
 
         gyro_packets = [
             p for p in packets if p.id == 1
@@ -131,6 +197,8 @@ class SensorPredictor:
 
         Fg, gyro = sestavi_podatke(gyro_packets)
         Fa, acc = sestavi_podatke(acc_packets)
+        gyro_chart = gyro * 8.75e-3
+        acc_chart = acc * 6.125e-5
 
         gyro = preprocess_signal(gyro, Fg)
         acc = preprocess_signal(acc, Fa)
@@ -157,7 +225,9 @@ class SensorPredictor:
         return {
             "focus": float(prob[0]),
             "sleepy": float(prob[1]),
-            "distracted": float(prob[2])
+            "distracted": float(prob[2]),
+            "accelerometer": acc_chart[-100:].tolist(),
+            "gyroscope": gyro_chart[-100:].tolist()
         }
 
 
