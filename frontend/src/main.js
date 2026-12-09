@@ -17,6 +17,9 @@ let cameraStream = null;
 let stm32Parts = [];
 let stm32Group = null;
 let highlightedSTM32 = [];
+let monitorParts = [];
+let highlightedMonitor = [];
+let isMonitorHovered = false;
 
 const originalCameraPosition = camera.position.clone();
 const originalTarget = controls.target.clone();
@@ -415,6 +418,19 @@ room.traverse((object) => {
 
 
 console.log('STM32 parts:', stm32Parts);
+
+const monitorNames = ['cube009', 'cube007'];
+
+monitorParts = [];
+
+room.traverse((object) => {
+    if (monitorNames.includes(object.name.toLowerCase())) {
+        monitorParts.push(object);
+        console.log('Monitor component found:', object.name);
+    }
+});
+
+console.log('Monitor parts:', monitorParts);
 }
 
 initialize();
@@ -518,6 +534,17 @@ function isSTM32Object(object) {
     return false;
 }
 
+function isMonitorObject(object) {
+    while (object && object !== room) {
+        if (monitorParts.includes(object)) {
+            return true;
+        }
+
+        object = object.parent;
+    }
+
+    return false;
+}
 
 function highlightSTM32(enabled) {
     if (enabled) {
@@ -566,6 +593,56 @@ function highlightSTM32(enabled) {
         });
 
         highlightedSTM32 = [];
+    }
+}
+
+function highlightMonitor(enabled) {
+    if (enabled) {
+        if (highlightedMonitor.length > 0) return;
+
+        monitorParts.forEach(part => {
+            part.traverse(object => {
+                if (!object.isMesh) return;
+
+                const original = object.material;
+
+                const highlighted = Array.isArray(original)
+                    ? original.map(m => m.clone())
+                    : original.clone();
+
+                const materials = Array.isArray(highlighted)
+                    ? highlighted
+                    : [highlighted];
+
+                materials.forEach(material => {
+                    if (material.emissive) {
+                        material.emissive.set(0x267dff);
+                        material.emissiveIntensity = 1.5;
+                    }
+                });
+
+                object.material = highlighted;
+
+                highlightedMonitor.push({
+                    object,
+                    original,
+                    highlighted
+                });
+            });
+        });
+
+    } else {
+        highlightedMonitor.forEach(item => {
+            item.object.material = item.original;
+
+            const materials = Array.isArray(item.highlighted)
+                ? item.highlighted
+                : [item.highlighted];
+
+            materials.forEach(material => material.dispose());
+        });
+
+        highlightedMonitor = [];
     }
 }
 
@@ -697,6 +774,10 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         clickedObject !== null &&
         isSTM32Object(clickedObject);
 
+    const hoveringMonitor =
+        clickedObject !== null &&
+        isMonitorObject(clickedObject);
+
     if (hoveringWebcam !== isWebcamHovered) {
         isWebcamHovered = hoveringWebcam;
         highlightWebcam(isWebcamHovered);
@@ -707,8 +788,15 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         highlightSTM32(isSTM32Hovered);
     }
 
-    renderer.domElement.style.cursor =
-        hoveringWebcam || hoveringSTM32 ? 'pointer' : 'default';
+    if (hoveringMonitor !== isMonitorHovered) {
+        isMonitorHovered = hoveringMonitor;
+        highlightMonitor(isMonitorHovered);
+    }
+
+   renderer.domElement.style.cursor =
+    hoveringWebcam || hoveringSTM32 || hoveringMonitor
+        ? 'pointer'
+        : 'default';
 });
 
 async function openWebcamView() {
@@ -829,6 +917,11 @@ renderer.domElement.addEventListener('click', (event) => {
 
     if (isSTM32Object(clickedObject)) {
         openSTM32View();
+        return;
+    }
+
+    if (isMonitorObject(clickedObject)) {
+        window.location.href = 'http://127.0.0.1:5000/';
         return;
     }
 
