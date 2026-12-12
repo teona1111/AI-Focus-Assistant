@@ -1,13 +1,16 @@
 from notifications import show_notification
 state_history = []
 last_notification = ""
+notifications_enabled = False
 from flask import (
     Flask,
     jsonify,
     render_template,
-    Response
+    Response,
+    request
 )
 
+from flask_cors import CORS
 import cv2
 import threading
 import time
@@ -18,6 +21,9 @@ from fusion import fuse_predictions
 
 
 app = Flask(__name__)
+CORS(app, resources={
+    r"/api/*": {"origins": ["http://localhost:5173"]}
+})
 
 sensor = SensorPredictor()
 
@@ -147,7 +153,7 @@ def status():
         if len(state_history) == 3:
             same = (state_history[0] == state_history[1] == state_history[2])
 
-            if same:
+            if same and notifications_enabled:
                 if (
                     state == "sleepy"
                     and
@@ -181,8 +187,15 @@ def status():
                 "accelerometer": list(sensor.live_data["accelerometer"]),
                 "gyroscope": list(sensor.live_data["gyroscope"])
             }
-        return jsonify({
 
+
+        next_prediction_in = max(
+            0,
+            10 - (time.time() - sensor.last_ai_prediction)
+        )
+
+            
+        return jsonify({
             "sensor":
             latest_sensor,
 
@@ -192,7 +205,10 @@ def status():
             "final":
             fusion_result,
 
-            "sensor_data": live_sensor_data
+            "sensor_data": live_sensor_data,
+
+            
+            "next_sensor_prediction_in":  next_prediction_in,
 
         })
 
@@ -205,6 +221,16 @@ def status():
 
         })
 
+@app.route("/api/notifications", methods=["POST"])
+def toggle_notifications():
+    global notifications_enabled
+
+    data = request.get_json()
+    notifications_enabled = data.get("enabled", False)
+
+    return jsonify({
+        "enabled": notifications_enabled
+    })
 
 @app.route("/video_feed")
 def video_feed():

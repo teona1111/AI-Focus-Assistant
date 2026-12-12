@@ -136,6 +136,147 @@ chartsPanel.innerHTML = `
 
 document.body.appendChild(chartsPanel);
 
+
+// HOME DASHBOARD MENU
+
+const MENU_WIDTH = 360;
+
+const menuButton = document.createElement('button');
+menuButton.className = 'menu-button';
+menuButton.innerHTML = '☰';
+menuButton.title = 'Open dashboard';
+document.body.appendChild(menuButton);
+
+const dashboardPanel = document.createElement('div');
+dashboardPanel.className = 'dashboard-panel';
+dashboardPanel.innerHTML = `
+    <div class="dashboard-header">
+        <h2>Dashboard</h2>
+    </div>
+
+    <div class="dashboard-card">
+        <div class="dashboard-label">Last Sensor Prediction</div>
+        <div id="homePrediction" class="dashboard-prediction">
+            WAITING...
+        </div>
+    </div>
+
+    <div class="dashboard-card">
+        <div class="dashboard-label">Next Sensor Prediction In</div>
+        <div id="nextPrediction" class="dashboard-timer">
+            10s
+        </div>
+        <div class="dashboard-note">Random Forest updates every 10 seconds</div>
+    </div>
+
+    <div class="dashboard-card">
+        <div class="dashboard-label">Sound Notifications</div>
+        <label class="sound-switch">
+            <input type="checkbox" id="soundToggle">
+            <span class="sound-slider"></span>
+            <span id="soundLabel">OFF</span>
+        </label>
+    </div>
+`;
+
+document.body.appendChild(dashboardPanel);
+
+const homePrediction = dashboardPanel.querySelector('#homePrediction');
+const nextPrediction = dashboardPanel.querySelector('#nextPrediction');
+const soundToggle = dashboardPanel.querySelector('#soundToggle');
+const soundLabel = dashboardPanel.querySelector('#soundLabel');
+
+let dashboardOpen = false;
+let soundEnabled = false;
+let sleepyStartTime = null;
+let alarmTriggered = false;
+let sleepyAlarm = new Audio('http://127.0.0.1:5000/static/iphone_alarm.mp3');
+
+sleepyAlarm.loop = true;
+sleepyAlarm.volume = 1.0;
+
+function playAlert() {
+    if (sleepyAlarm.paused) {
+        sleepyAlarm.currentTime = 0;
+        sleepyAlarm.play().catch(error => {
+            console.error('Could not play alarm:', error);
+        });
+    }
+}
+
+function stopAlert() {
+    sleepyAlarm.pause();
+    sleepyAlarm.currentTime = 0;
+}
+// sound ON/OFF
+soundToggle.addEventListener('change', async () => {
+    soundEnabled = soundToggle.checked;
+
+    soundLabel.textContent = soundEnabled ? 'ON' : 'OFF';
+
+    if (!soundEnabled) {
+        stopAlert();
+    }
+
+    try {
+        const response = await fetch('/api/notifications', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ enabled: soundEnabled })
+        });
+
+        if (!response.ok) {
+            throw new Error('Notification request failed');
+        }
+
+    } catch (error) {
+        console.error('Notification error:', error);
+    }
+});
+
+
+function resizeScene() {
+    const panelSpace = dashboardOpen ? MENU_WIDTH : 0;
+    const sceneWidth = window.innerWidth - panelSpace;
+
+    renderer.setSize(sceneWidth, window.innerHeight);
+
+    renderer.domElement.style.width = `${sceneWidth}px`;
+    renderer.domElement.style.height = `${window.innerHeight}px`;
+
+    camera.aspect = sceneWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+}
+
+function openDashboard() {
+    if (currentView !== 'room') return;
+
+    dashboardOpen = true;
+    dashboardPanel.classList.add('open');
+    menuButton.classList.add('active');
+
+    resizeScene();
+}
+
+function closeDashboardPanel() {
+    dashboardOpen = false;
+    dashboardPanel.classList.remove('open');
+    menuButton.classList.remove('active');
+
+    resizeScene();
+}
+
+menuButton.addEventListener('click', () => {
+    if (dashboardOpen) {
+        closeDashboardPanel();
+    } else {
+        openDashboard();
+    }
+});
+
+
 function drawSensorChart(canvasId, values) {
     const canvas = document.getElementById(canvasId);
 
@@ -212,10 +353,43 @@ async function updateAIData() {
             metricRow('Open', eyeOpen, COLORS.ok) +
             metricRow('Closed', eyeClosed, COLORS.bad);
 
+        // fusion prediction
         const state = data.final.state;
+
+        // check if AI state is SLEEPY for 10 seconds
+        if (state === 'sleepy' && soundEnabled) {
+
+            if (sleepyStartTime === null) {
+                sleepyStartTime = Date.now();
+            }
+
+            const sleepyDuration = (Date.now() - sleepyStartTime) / 1000;
+
+            if (sleepyDuration >= 10 && !alarmTriggered) {
+                playAlert();
+                alarmTriggered = true;
+            }
+
+        } else {
+            sleepyStartTime = null;
+            alarmTriggered = false;
+            stopAlert();
+        }
+
         const finalState = document.getElementById('finalState');
         finalState.textContent = state.toUpperCase();
         finalState.dataset.state = state;
+
+        // last Random Forest prediction
+        const sensorState = Object.keys(data.sensor).reduce((a, b) =>
+            data.sensor[a] > data.sensor[b] ? a : b
+        );
+
+        homePrediction.textContent = sensorState.toUpperCase();
+        homePrediction.dataset.state = sensorState;
+
+        // countdown
+        nextPrediction.textContent = `${Math.ceil(data.next_sensor_prediction_in)}s`;
 
         document.getElementById('finalScores').innerHTML =
             metricRow('Focus', data.final.focus_score, COLORS.ok) +
@@ -259,7 +433,16 @@ const THEMES = {
 
 const themeButton = document.createElement('button');
 themeButton.className = 'theme-toggle';
+
+themeButton.style.left = '20px';
+themeButton.style.top = '20px';
+themeButton.style.right = 'auto';
+themeButton.style.bottom = 'auto';
+
 document.body.appendChild(themeButton);
+function moveThemeButton(position) {
+    themeButton.style.left = position;
+}
 
 function applyTheme(name) {
     const t = THEMES[name];
@@ -657,6 +840,9 @@ async function openSTM32View() {
 
     await fadeTransition(() => {
         currentView = 'stm32';
+        moveThemeButton('170px');
+        closeDashboardPanel();
+        menuButton.style.display = 'none';
         renderer.domElement.style.position = 'fixed';
         renderer.domElement.style.left = '0';
         renderer.domElement.style.top = '0';
@@ -755,8 +941,33 @@ function updateRaycast(event) {
 let isWebcamHovered = false;
 let isSTM32Hovered = false;
 
+// hover tooltip
+const hoverTooltip = document.createElement('div');
+
+hoverTooltip.style.cssText = `
+    position: fixed;
+    display: none;
+    pointer-events: none;
+    z-index: 1000;
+    background: rgba(20, 28, 43, 0.95);
+    color: white;
+    padding: 12px 16px;
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    backdrop-filter: blur(12px);
+    box-shadow: 0 8px 25px rgba(0,0,0,0.3);
+    font-family: Arial, sans-serif;
+    min-width: 190px;
+`;
+
+document.body.appendChild(hoverTooltip);
+
+
 renderer.domElement.addEventListener('pointermove', (event) => {
-    if (currentView !== 'room' || !room || isTransitioning) return;
+    if (currentView !== 'room' || !room || isTransitioning) {
+        hoverTooltip.style.display = 'none';
+        return;
+    }
 
     updateRaycast(event);
 
@@ -778,6 +989,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         clickedObject !== null &&
         isMonitorObject(clickedObject);
 
+    // Highlight objects
     if (hoveringWebcam !== isWebcamHovered) {
         isWebcamHovered = hoveringWebcam;
         highlightWebcam(isWebcamHovered);
@@ -793,11 +1005,60 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         highlightMonitor(isMonitorHovered);
     }
 
-   renderer.domElement.style.cursor =
-    hoveringWebcam || hoveringSTM32 || hoveringMonitor
-        ? 'pointer'
-        : 'default';
+    // Cursor
+    const isHovering =
+        hoveringWebcam || hoveringSTM32 || hoveringMonitor;
+
+    renderer.domElement.style.cursor =
+        isHovering ? 'pointer' : 'default';
+
+    // Tooltip content
+    if (hoveringWebcam) {
+        hoverTooltip.innerHTML = `
+            <div style="font-size:14px;font-weight:600;margin-bottom:5px;">
+                📷 Camera
+            </div>
+            <div style="font-size:12px;color:#aab5c5;">
+                Click to view live camera and eye detection
+            </div>
+        `;
+    } 
+    else if (hoveringSTM32) {
+        hoverTooltip.innerHTML = `
+            <div style="font-size:14px;font-weight:600;margin-bottom:5px;">
+                ⚡ STM32 Board
+            </div>
+            <div style="font-size:12px;color:#aab5c5;">
+                Click to explore sensor predictions and graphs
+            </div>
+        `;
+    } 
+    else if (hoveringMonitor) {
+        hoverTooltip.innerHTML = `
+            <div style="font-size:14px;font-weight:600;margin-bottom:5px;">
+                🖥️ AI Dashboard
+            </div>
+            <div style="font-size:12px;color:#aab5c5;">
+                Click to open the AI Focus Assistant
+            </div>
+        `;
+    }
+
+    // Show and position tooltip
+    if (isHovering) {
+        hoverTooltip.style.display = 'block';
+        hoverTooltip.style.left = `${event.clientX + 15}px`;
+        hoverTooltip.style.top = `${event.clientY + 15}px`;
+    } else {
+        hoverTooltip.style.display = 'none';
+    }
 });
+
+renderer.domElement.addEventListener('pointerleave', () => {
+    hoverTooltip.style.display = 'none';
+    renderer.domElement.style.cursor = 'default';
+});
+
 
 async function openWebcamView() {
     if (!room || !head || isTransitioning) return;
@@ -808,6 +1069,9 @@ async function openWebcamView() {
 
     await fadeTransition(() => {
         currentView = 'webcam';
+        moveThemeButton('170px');
+        closeDashboardPanel();
+        menuButton.style.display = 'none';
 
         room.visible = false;
         head.visible = true;
@@ -852,6 +1116,9 @@ async function returnToRoom() {
 
     await fadeTransition(() => {
         currentView = 'room';
+        moveThemeButton('20px');
+        menuButton.style.display = 'block';
+        closeDashboardPanel();
         renderer.domElement.style.position = '';
         renderer.domElement.style.left = '';
         renderer.domElement.style.top = '';
@@ -921,7 +1188,13 @@ renderer.domElement.addEventListener('click', (event) => {
     }
 
     if (isMonitorObject(clickedObject)) {
-        window.location.href = 'http://127.0.0.1:5000/';
+
+        if (event.ctrlKey) {
+            window.open('http://127.0.0.1:5000/', '_blank');
+        } else {
+            window.location.href = 'http://127.0.0.1:5000/';
+        }
+
         return;
     }
 
@@ -958,8 +1231,12 @@ function animate() {
 animate();
 
 window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
+    if (currentView === 'room') {
+        resizeScene();
+    } else {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
 
-    renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
 });
