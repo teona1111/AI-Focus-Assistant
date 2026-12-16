@@ -147,6 +147,14 @@ menuButton.innerHTML = '☰';
 menuButton.title = 'Open dashboard';
 document.body.appendChild(menuButton);
 
+// AI ANALYTICS button
+const analyticsButton = document.createElement('button');
+analyticsButton.className = 'analytics-button';
+analyticsButton.textContent = '📊 AI Analytics';
+analyticsButton.title = 'Open statistics';
+document.body.appendChild(analyticsButton);
+
+
 const dashboardPanel = document.createElement('div');
 dashboardPanel.className = 'dashboard-panel';
 dashboardPanel.innerHTML = `
@@ -180,6 +188,196 @@ dashboardPanel.innerHTML = `
 `;
 
 document.body.appendChild(dashboardPanel);
+
+
+// STATISTICS PAGE
+const statisticsPage = document.createElement('div');
+statisticsPage.className = 'statistics-page';
+statisticsPage.style.display = 'none';
+
+statisticsPage.innerHTML = `
+    <div class="statistics-header">
+        <div>
+            <div class="statistics-subtitle">AI FOCUS ASSISTANT</div>
+            <h1>Statistics & Analytics</h1>
+            <p>Overview of your focus and activity during the session.</p>
+        </div>
+
+        <button id="statisticsBackButton" class="statistics-back-button">
+            ← Back to Room
+        </button>
+    </div>
+
+    <div class="statistics-cards">
+        <div class="statistics-card">
+            <span class="statistics-card-label">FOCUS TIME</span>
+            <strong id="focusTime">0%</strong>
+            <small>Time spent focused</small>
+        </div>
+
+        <div class="statistics-card">
+            <span class="statistics-card-label">SLEEPY TIME</span>
+            <strong id="sleepyTime">0%</strong>
+            <small>Time spent sleepy</small>
+        </div>
+
+        <div class="statistics-card">
+            <span class="statistics-card-label">DISTRACTED TIME</span>
+            <strong id="distractedTime">0%</strong>
+            <small>Time spent distracted</small>
+        </div>
+    </div>
+
+    <div class="statistics-charts">
+        <div class="statistics-chart-card">
+            <h2>Focus Distribution</h2>
+            <p>Proportion of detected states</p>
+            <canvas id="focusDistributionChart"></canvas>
+        </div>
+
+        <div class="statistics-chart-card">
+            <h2>State Comparison</h2>
+            <p>Comparison of focus, sleepy and distracted states</p>
+            <canvas id="stateComparisonChart"></canvas>
+        </div>
+    </div>
+
+    <div class="statistics-history">
+        <h2>Session Overview</h2>
+        <p id="sessionDuration">Session duration: 0 min</p>
+        <div id="sessionHistory">
+            No session data available yet.
+        </div>
+    </div>
+`;
+
+document.body.appendChild(statisticsPage);
+
+const statisticsBackButton =
+    statisticsPage.querySelector('#statisticsBackButton');
+
+
+let latestAnalyticsData = null;
+
+function updateAnalytics(data) {
+    latestAnalyticsData = data.final;
+
+    const focus = THREE.MathUtils.clamp(data.final.focus_score, 0, 1);
+    const sleepy = THREE.MathUtils.clamp(data.final.sleepy_score, 0, 1);
+    const distracted = THREE.MathUtils.clamp(data.final.distracted_score, 0, 1);
+
+    // Update percentage cards
+    statisticsPage.querySelector('#focusTime').textContent =
+        `${(focus * 100).toFixed(1)}%`;
+
+    statisticsPage.querySelector('#sleepyTime').textContent =
+        `${(sleepy * 100).toFixed(1)}%`;
+
+    statisticsPage.querySelector('#distractedTime').textContent =
+        `${(distracted * 100).toFixed(1)}%`;
+
+    // Display current focus score
+    statisticsPage.querySelector('#sessionDuration').textContent =
+        `Current Focus Score: ${Math.round(focus * 100)}/100`;
+
+    statisticsPage.querySelector('#sessionHistory').textContent =
+        'Live statistics based on the latest combined AI predictions.';
+
+    // Draw only when the Analytics page is visible
+    if (statisticsPage.style.display === 'block') {
+        drawAnalyticsCharts(focus, sleepy, distracted);
+    }
+}
+
+
+function drawAnalyticsCharts(focus, sleepy, distracted) {
+    const values = [focus, sleepy, distracted];
+    const colors = ['#34d399', '#fbbf24', '#f87171'];
+    const labels = ['Focus', 'Sleepy', 'Distracted'];
+
+    // Doughnut chart
+    const doughnut = statisticsPage.querySelector('#focusDistributionChart');
+    const dctx = doughnut.getContext('2d');
+
+    const dw = doughnut.clientWidth;
+    const dh = doughnut.clientHeight;
+
+    if (dw > 0 && dh > 0) {
+        doughnut.width = dw;
+        doughnut.height = dh;
+        dctx.clearRect(0, 0, dw, dh);
+
+        const total = values.reduce((sum, value) => sum + value, 0);
+
+        if (total > 0) {
+            let angle = -Math.PI / 2;
+            const cx = dw / 2;
+            const cy = dh / 2;
+            const radius = Math.min(dw, dh) * 0.32;
+
+            values.forEach((value, index) => {
+                const slice = (value / total) * Math.PI * 2;
+
+                dctx.beginPath();
+                dctx.arc(cx, cy, radius, angle, angle + slice);
+                dctx.strokeStyle = colors[index];
+                dctx.lineWidth = 32;
+                dctx.stroke();
+
+                angle += slice;
+            });
+
+            dctx.fillStyle = getComputedStyle(document.body).color;
+            dctx.font = 'bold 18px Arial';
+            dctx.textAlign = 'center';
+            dctx.textBaseline = 'middle';
+            dctx.fillText('AI', cx, cy);
+        }
+    }
+
+    // Bar chart
+    const comparison = statisticsPage.querySelector('#stateComparisonChart');
+    const ctx = comparison.getContext('2d');
+
+    const width = comparison.clientWidth;
+    const height = comparison.clientHeight;
+
+    if (width > 0 && height > 0) {
+        comparison.width = width;
+        comparison.height = height;
+        ctx.clearRect(0, 0, width, height);
+
+        const chartHeight = height - 45;
+        const barWidth = Math.min(65, width / 7);
+        const spacing = width / 4;
+
+        values.forEach((value, index) => {
+            const barHeight = value * chartHeight;
+            const x = spacing * (index + 0.5) - barWidth / 2;
+            const y = chartHeight - barHeight;
+
+            ctx.fillStyle = colors[index];
+            ctx.fillRect(x, y, barWidth, barHeight);
+
+            ctx.fillStyle = getComputedStyle(document.body).color;
+            ctx.font = '13px Arial';
+            ctx.textAlign = 'center';
+
+            ctx.fillText(
+                `${(value * 100).toFixed(1)}%`,
+                x + barWidth / 2,
+                Math.max(y - 10, 15)
+            );
+
+            ctx.fillText(
+                labels[index],
+                x + barWidth / 2,
+                chartHeight + 25
+            );
+        });
+    }
+}
+
 
 const homePrediction = dashboardPanel.querySelector('#homePrediction');
 const nextPrediction = dashboardPanel.querySelector('#nextPrediction');
@@ -355,6 +553,8 @@ async function updateAIData() {
 
         // fusion prediction
         const state = data.final.state;
+
+        updateAnalytics(data);
 
         // check if AI state is SLEEPY for 10 seconds
         if (state === 'sleepy' && soundEnabled) {
@@ -1118,6 +1318,9 @@ async function returnToRoom() {
         currentView = 'room';
         moveThemeButton('20px');
         menuButton.style.display = 'block';
+        analyticsButton.style.display = 'block';
+        themeButton.style.display = 'block';
+        statisticsPage.style.display = 'none';
         closeDashboardPanel();
         renderer.domElement.style.position = '';
         renderer.domElement.style.left = '';
@@ -1162,6 +1365,47 @@ head.visible = false;
         console.log('Returned to main room!');
     });
 }
+
+
+async function openStatisticsView() {
+    if (isTransitioning || !room) return;
+
+    await fadeTransition(() => {
+        currentView = 'statistics';
+
+        closeDashboardPanel();
+
+        menuButton.style.display = 'none';
+        backButton.style.display = 'none';
+        themeButton.style.display = 'none';
+        analyticsButton.style.display = 'none';
+
+        // Skrij 3D-sobo in druge poglede
+        room.visible = false;
+        head.visible = false;
+        stm32Model.visible = false;
+
+        predictionPanel.style.display = 'none';
+        sensorPanel.style.display = 'none';
+        chartsPanel.style.display = 'none';
+        cameraWindow.style.display = 'none';
+        cameraButton.style.display = 'none';
+
+        // Prikazi statistics stran
+        statisticsPage.style.display = 'block';
+        if (latestAnalyticsData) {
+        drawAnalyticsCharts(
+        latestAnalyticsData.focus_score,
+        latestAnalyticsData.sleepy_score,
+        latestAnalyticsData.distracted_score
+         );
+        }
+    });
+}
+
+analyticsButton.addEventListener('click', openStatisticsView);
+statisticsBackButton.addEventListener('click', returnToRoom);
+
 
 backButton.addEventListener('click', returnToRoom);
 
