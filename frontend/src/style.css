@@ -942,3 +942,158 @@ canvas {
     padding: 0 18px;
     z-index: 201;
 }
+
+/* AI TRAJECTORY PANEL */
+.trajectory-panel {
+    position: fixed;
+    left: 24px;
+    bottom: 24px;
+    width: 420px;
+    padding: 20px;
+
+    background: var(--bg-glass);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(14px);
+
+    color: var(--text);
+    z-index: 50;
+}
+
+.trajectory-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.trajectory-title {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 1.3px;
+}
+
+.trajectory-subtitle {
+    margin-top: 5px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.trajectory-live {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--ok);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+.trajectory-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 8px var(--ok);
+}
+
+.trajectory-legend {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 12px;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.trajectory-legend span {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.trajectory-legend i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+
+.focus-dot { background: #34d399; }
+.sleepy-dot { background: #fbbf24; }
+.distracted-dot { background: #f87171; }
+
+#trajectoryChart {
+    display: block;
+    width: 100%;
+    height: 130px;
+}
+
+.trajectory-footer {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+    color: var(--muted);
+    font-size: 10px;
+}
+
+#trajectoryCurrentState {
+    font-weight: 800;
+    color: var(--accent);
+}
+/* AI TRAJECTORY - COMPACT VERSION */
+.trajectory-panel {
+    width: 320px;
+    max-width: calc(100vw - 32px);
+    padding: 14px;
+    left: 16px;
+    bottom: 16px;
+    border-radius: 14px;
+}
+
+.trajectory-header {
+    margin-bottom: 10px;
+}
+
+.trajectory-title {
+    font-size: 12px;
+}
+
+.trajectory-subtitle {
+    font-size: 10px;
+}
+
+.trajectory-legend {
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 10px;
+}
+
+#trajectoryChart {
+    height: 85px;
+}
+
+.trajectory-footer {
+    margin-top: 7px;
+    font-size: 9px;
+}
+/* AI TRAJECTORY - CURRENT STATE */
+#trajectoryCurrentState {
+    font-size: 25px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    line-height: 1.2;
+    text-shadow: 0 0 12px currentColor;
+    transition: color 0.3s ease, transform 0.3s ease;
+}
+
+#trajectoryCurrentState[data-state="focus"] {
+    color: #34d399;
+}
+
+#trajectoryCurrentState[data-state="sleepy"] {
+    color: #fbbf24;
+}
+
+#trajectoryCurrentState[data-state="distracted"] {
+    color: #f87171;
+}

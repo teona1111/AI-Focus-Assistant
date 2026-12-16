@@ -136,6 +136,38 @@ chartsPanel.innerHTML = `
 
 document.body.appendChild(chartsPanel);
 
+// AI TRAJECTORY - visible on the home room screen
+const trajectoryPanel = document.createElement('div');
+trajectoryPanel.className = 'trajectory-panel';
+
+trajectoryPanel.innerHTML = `
+    <div class="trajectory-header">
+        <div>
+            <div class="trajectory-title">AI TRAJECTORY</div>
+            <div class="trajectory-subtitle">Live prediction history</div>
+        </div>
+        <span class="trajectory-live">
+            <span class="trajectory-dot"></span>
+            LIVE
+        </span>
+    </div>
+
+    <div class="trajectory-legend">
+        <span><i class="focus-dot"></i> Focus</span>
+        <span><i class="sleepy-dot"></i> Sleepy</span>
+        <span><i class="distracted-dot"></i> Distracted</span>
+    </div>
+
+    <canvas id="trajectoryChart"></canvas>
+    
+    <div class="trajectory-footer">
+        <span>Last 60 seconds</span>
+        <span id="trajectoryCurrentState">WAITING...</span>
+    </div>
+`;
+
+document.body.appendChild(trajectoryPanel);
+trajectoryPanel.style.display = 'block';
 
 // HOME DASHBOARD MENU
 
@@ -252,12 +284,100 @@ statisticsPage.innerHTML = `
 `;
 
 document.body.appendChild(statisticsPage);
-
-const statisticsBackButton =
-    statisticsPage.querySelector('#statisticsBackButton');
+const statisticsBackButton = statisticsPage.querySelector('#statisticsBackButton');
 
 
 let latestAnalyticsData = null;
+
+// AI TRAJECTORY DATA
+let trajectoryHistory = [];
+let lastTrajectorySample = 0;
+
+const trajectoryCanvas = trajectoryPanel.querySelector('#trajectoryChart');
+const trajectoryCurrentState = trajectoryPanel.querySelector('#trajectoryCurrentState');
+
+function addTrajectorySample(data) {
+    const now = Date.now();
+
+    // Save one sample per second
+    if (now - lastTrajectorySample < 1000) return;
+
+    lastTrajectorySample = now;
+
+    trajectoryHistory.push({
+        time: now,
+        focus: THREE.MathUtils.clamp(data.final.focus_score, 0, 1),
+        sleepy: THREE.MathUtils.clamp(data.final.sleepy_score, 0, 1),
+        distracted: THREE.MathUtils.clamp(data.final.distracted_score, 0, 1)
+    });
+
+    // Keep only the last 60 seconds
+    trajectoryHistory = trajectoryHistory.filter(
+        sample => now - sample.time <= 60000
+    );
+    trajectoryCurrentState.textContent = String(data.final.state).toUpperCase();
+    trajectoryCurrentState.dataset.state = String(data.final.state).toLowerCase();
+    drawTrajectoryChart();
+}
+
+function drawTrajectoryChart() {
+    const ctx = trajectoryCanvas.getContext('2d');
+    const width = trajectoryCanvas.clientWidth;
+    const height = trajectoryCanvas.clientHeight;
+
+    if (!width || !height) return;
+
+    trajectoryCanvas.width = width * window.devicePixelRatio;
+    trajectoryCanvas.height = height * window.devicePixelRatio;
+
+    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    ctx.clearRect(0, 0, width, height);
+
+    const padding = 8;
+    const chartHeight = height - padding * 2;
+
+    // Horizontal grid lines
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.lineWidth = 1;
+
+    for (let i = 0; i <= 4; i++) {
+        const y = padding + (chartHeight / 4) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+    }
+
+    if (trajectoryHistory.length < 2) return;
+
+    const lines = [
+        { key: 'focus', color: '#34d399' },
+        { key: 'sleepy', color: '#fbbf24' },
+        { key: 'distracted', color: '#f87171' }
+    ];
+
+    lines.forEach(line => {
+        ctx.beginPath();
+        ctx.strokeStyle = line.color;
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        trajectoryHistory.forEach((sample, index) => {
+            const x = (index / 59) * width;
+            const y = height - padding -
+                sample[line.key] * chartHeight;
+
+            if (index === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        });
+
+        ctx.stroke();
+    });
+}
 
 function updateAnalytics(data) {
     latestAnalyticsData = data.final;
@@ -451,6 +571,7 @@ function resizeScene() {
 function openDashboard() {
     if (currentView !== 'room') return;
 
+    analyticsButton.style.display = 'none';
     dashboardOpen = true;
     dashboardPanel.classList.add('open');
     menuButton.classList.add('active');
@@ -462,6 +583,11 @@ function closeDashboardPanel() {
     dashboardOpen = false;
     dashboardPanel.classList.remove('open');
     menuButton.classList.remove('active');
+
+    if (currentView === 'room') {
+        trajectoryPanel.style.display = 'block';
+        analyticsButton.style.display = 'block';
+    }
 
     resizeScene();
 }
@@ -533,6 +659,7 @@ async function updateAIData() {
         }
 
         const data = await response.json();
+        addTrajectorySample(data);
         const acc = data.sensor_data?.accelerometer || [];
         const gyro = data.sensor_data?.gyroscope || [];
 
@@ -1040,6 +1167,8 @@ async function openSTM32View() {
 
     await fadeTransition(() => {
         currentView = 'stm32';
+        analyticsButton.style.display = 'none';
+        trajectoryPanel.style.display = 'none';
         moveThemeButton('170px');
         closeDashboardPanel();
         menuButton.style.display = 'none';
@@ -1269,6 +1398,8 @@ async function openWebcamView() {
 
     await fadeTransition(() => {
         currentView = 'webcam';
+        trajectoryPanel.style.display = 'none';
+        analyticsButton.style.display = 'none';
         moveThemeButton('170px');
         closeDashboardPanel();
         menuButton.style.display = 'none';
@@ -1316,6 +1447,7 @@ async function returnToRoom() {
 
     await fadeTransition(() => {
         currentView = 'room';
+        trajectoryPanel.style.display = 'block';
         moveThemeButton('20px');
         menuButton.style.display = 'block';
         analyticsButton.style.display = 'block';
@@ -1372,7 +1504,7 @@ async function openStatisticsView() {
 
     await fadeTransition(() => {
         currentView = 'statistics';
-
+        trajectoryPanel.style.display = 'none';
         closeDashboardPanel();
 
         menuButton.style.display = 'none';
